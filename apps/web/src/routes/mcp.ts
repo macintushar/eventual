@@ -1,23 +1,15 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import * as Sentry from "@sentry/tanstackstart-react";
 import { createFileRoute } from "@tanstack/react-router";
 import type {} from "@tanstack/react-start";
 import { buildContext, type Ctx } from "#/server/context";
 import { AppError, errorStatus } from "#/server/errors";
-import { enforceOperationScope, keyAllows } from "#/server/http";
-import { mcpWireShape } from "#/server/mcp-schema";
-import { executeOperation, operations } from "#/server/operations";
+import { serveMcp } from "#/server/mcp";
 import { captureEvent } from "#/server/telemetry";
-
-const text = (value: unknown) => ({
-	content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
-});
 
 const metricMethods = new Set([
 	"initialize",
 	"notifications/initialized",
 	"ping",
+	"server/discover",
 	"tools/call",
 	"tools/list",
 ]);
@@ -25,32 +17,6 @@ const metricMethods = new Set([
 function metricMethod(value: unknown) {
 	if (typeof value !== "string") return "invalid";
 	return metricMethods.has(value) ? value : "other";
-}
-
-function createMcpServer(ctx: Ctx) {
-	const server = Sentry.wrapMcpServerWithSentry(
-		new McpServer({ name: "eventual", version: "1.0.0" }),
-		// Expense inputs and tool results must never leave the application.
-		{ recordInputs: false, recordOutputs: false },
-	);
-	for (const operation of operations) {
-		if (!("mcp" in operation) || !operation.mcp) continue;
-		// A key only sees the tools its scopes allow, so an agent never plans
-		// around a tool that would refuse it. The handler still checks.
-		if (!keyAllows(ctx, operation)) continue;
-		server.registerTool(
-			operation.mcp.tool,
-			{
-				description: operation.mcp.description,
-				inputSchema: mcpWireShape(operation.input),
-			},
-			async (input) => {
-				enforceOperationScope(ctx, operation);
-				return text(await executeOperation(operation, ctx, input, "mcp"));
-			},
-		);
-	}
-	return server;
 }
 
 async function handleMcp(request: Request) {
@@ -90,14 +56,8 @@ async function handleMcp(request: Request) {
 			);
 		throw error;
 	}
-	const server = createMcpServer(ctx);
-	const transport = new WebStandardStreamableHTTPServerTransport({
-		sessionIdGenerator: undefined,
-		enableJsonResponse: true,
-	});
-	await server.connect(transport);
 	try {
-		const response = await transport.handleRequest(request);
+		const response = await serveMcp(request, ctx);
 		captureEvent({
 			event: "mcp_request_completed",
 			distinctId: ctx.user.id,
@@ -121,8 +81,6 @@ async function handleMcp(request: Request) {
 			},
 		});
 		throw error;
-	} finally {
-		await server.close();
 	}
 }
 
