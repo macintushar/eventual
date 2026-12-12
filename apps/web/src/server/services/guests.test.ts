@@ -106,20 +106,6 @@ async function hotel(ctx: Ctx, guestId: string) {
 test("a guest added with an email never holds it and merges on accept", async () => {
 	const f = await fixture();
 	try {
-		const added = await addMember(f.owner, {
-			groupId: "G",
-			name: "Charita",
-			email: "x@example.com",
-		});
-		// X already has an account, so they join straight away and hear about
-		// it in their feed, with no invitation to accept.
-		assert.equal(added.member.userId, "X");
-		assert.equal(added.invitation, null);
-		const notice = await f.db.query.activityRecipient.findFirst({
-			where: eq(schema.activityRecipient.userId, "X"),
-		});
-		assert.ok(notice, "the person added is notified");
-
 		const guest = await addMember(f.owner, {
 			groupId: "G",
 			name: "Gomathi",
@@ -178,12 +164,92 @@ test("a guest added with an email never holds it and merges on accept", async ()
 			undefined,
 		);
 		const joined = await listMembers(f.owner, { groupId: "G" });
-		assert.deepEqual(joined.map((row) => row.userId).sort(), [
-			"A",
-			"M",
-			"X",
-			"Z",
-		]);
+		assert.deepEqual(joined.map((row) => row.userId).sort(), ["A", "M", "Z"]);
+	} finally {
+		f.client.close();
+	}
+});
+
+test("someone with an account is invited, not added, and the group sees none of their details", async () => {
+	const f = await fixture();
+	try {
+		await f.db
+			.update(schema.user)
+			.set({ upiVpa: "x@upi", bio: "Private bio" })
+			.where(eq(schema.user.id, "X"));
+		const added = await addMember(f.owner, {
+			groupId: "G",
+			name: "Charita",
+			email: "x@example.com",
+			phone: "+919812345678",
+		});
+		// A guest with the typed name stands in, exactly as for an address with
+		// no account, so the reply doesn't show that X has one.
+		assert.notEqual(added.userId, "X");
+		assert.ok(added.invitation, "X gets an invitation to accept");
+		assert.equal(
+			await f.db.query.member.findFirst({
+				where: eq(schema.member.userId, "X"),
+			}),
+			undefined,
+			"X is not a member until they accept",
+		);
+		const before = await listMembers(f.owner, { groupId: "G" });
+		const standIn = before.find((row) => row.userId === added.userId);
+		assert.equal(standIn?.name, "Charita");
+		assert.equal(standIn?.upiVpa ?? null, null);
+		assert.ok(!JSON.stringify(before).includes("Private bio"));
+		// The typed phone is never attached to X's account through the guest.
+		assert.equal(
+			(await f.db.query.channelIdentity.findMany()).filter(
+				(row) => row.address === "+919812345678",
+			).length,
+			0,
+		);
+
+		await acceptInvitation(f.x, {
+			invitationId: added.invitation.invitationId,
+		});
+		const after = await listMembers(f.owner, { groupId: "G" });
+		assert.ok(after.some((row) => row.userId === "X"));
+		assert.ok(!after.some((row) => row.userId === added.userId));
+	} finally {
+		f.client.close();
+	}
+});
+
+test("a registered person's phone number never finds their account", async () => {
+	const f = await fixture();
+	try {
+		await f.db.insert(schema.channelIdentity).values({
+			id: "phone-Y",
+			userId: "Y",
+			channel: "phone",
+			address: "+919800000001",
+		});
+		const added = await addMember(f.owner, {
+			groupId: "G",
+			name: "Someone",
+			phone: "+919800000001",
+		});
+		assert.notEqual(added.userId, "Y");
+		assert.equal(
+			await f.db.query.member.findFirst({
+				where: eq(schema.member.userId, "Y"),
+			}),
+			undefined,
+		);
+		const members = await listMembers(f.owner, { groupId: "G" });
+		assert.equal(
+			members.find((row) => row.userId === added.userId)?.name,
+			"Someone",
+		);
+		const phones = await f.db.query.channelIdentity.findMany();
+		assert.deepEqual(
+			phones.map((row) => row.userId),
+			["Y"],
+			"the number stays with Y and isn't copied to the guest",
+		);
 	} finally {
 		f.client.close();
 	}

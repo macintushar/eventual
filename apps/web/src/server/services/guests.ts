@@ -8,8 +8,6 @@ import {
 } from "@eventual/schemas/people";
 import { and, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import * as s from "#/db/schema";
-import { emailKey } from "#/lib/auth-email";
-import { runInBackground } from "#/server/background";
 import type { Ctx } from "#/server/context";
 import { AppError } from "#/server/errors";
 import { deliverInvitation, ensureInvitation } from "./invitations";
@@ -69,7 +67,7 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 					where: eq(s.user.id, pending.guestUserId),
 				});
 		}
-		const phone = input.phone
+		const phoneMatch = input.phone
 			? await tx.query.channelIdentity.findFirst({
 					where: and(
 						eq(s.channelIdentity.channel, "phone"),
@@ -77,7 +75,20 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 					),
 				})
 			: undefined;
-		if (phone) {
+		const phoneOwner = phoneMatch
+			? await tx.query.user.findFirst({
+					where: eq(s.user.id, phoneMatch.userId),
+				})
+			: undefined;
+		if (phoneMatch && !phoneOwner)
+			throw new AppError("CONFLICT", "Phone identity has no user");
+		// Registered people are never found by phone. A number alone doesn't show
+		// who owns it, and matching on it would let anyone look up an account by
+		// number. Such a number is left off the new guest rather than refused, so
+		// the reply doesn't reveal that it belongs to someone.
+		const phone = phoneOwner?.isGuest ? phoneMatch : undefined;
+		const phoneTaken = Boolean(phoneMatch) && !phone;
+		if (phone && phoneOwner) {
 			// An existing email lookup (including a pending invitation) must
 			// agree with the phone; a new address cannot prove guest ownership.
 			if (person && person.id !== phone.userId)
@@ -86,22 +97,17 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 					"Email and phone identify different people",
 				);
 			if (!person) {
-				const phonePerson = await tx.query.user.findFirst({
-					where: eq(s.user.id, phone.userId),
-				});
-				if (!phonePerson)
-					throw new AppError("CONFLICT", "Phone identity has no user");
 				if (input.email)
 					throw new AppError(
 						"CONFLICT",
 						"Email and phone identify different people",
 					);
-				person = phonePerson;
+				person = phoneOwner;
 			}
 		}
-		if (!person) {
+		const createGuest = async () => {
 			const userId = id();
-			[person] = await tx
+			const [guest] = await tx
 				.insert(s.user)
 				.values({
 					id: userId,
@@ -114,7 +120,35 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 					updatedAt: new Date(),
 				})
 				.returning();
-		}
+			return guest;
+		};
+		const joinAsGuest = async (guestId: string) => {
+			const [joined] = await tx
+				.insert(s.member)
+				.values({
+					id: id(),
+					organizationId: input.groupId,
+					userId: guestId,
+					role: "member",
+					weight: input.weight ?? 1,
+					createdAt: new Date(),
+				})
+				.returning();
+			await recordActivity(
+				tx,
+				activityRow(
+					input.groupId,
+					ctx.user.id,
+					"member.joined",
+					"member",
+					joined.id,
+					{ userId: guestId, isGuest: true },
+				),
+				[{ userId: guestId, deltaMinor: null }],
+			);
+			return joined;
+		};
+		if (!person) person = await createGuest();
 		const credentials = await tx.query.account.findFirst({
 			where: eq(s.account.userId, person.id),
 		});
@@ -126,9 +160,12 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 				eq(s.member.userId, person.id),
 			),
 		});
-		// People with an account join straight away and are told about it, the
-		// same as a guest does; they can leave if it was a mistake. Adding someone
-		// still cannot change their global profile or phone ownership.
+		// People with an account are invited, never added directly: joining is
+		// their choice. Until they accept, a guest with the name the admin typed
+		// stands in for them, exactly as for an address with no account, so the
+		// group sees none of their profile, payment or contact details, and the
+		// reply doesn't reveal whether the address has an account. Accepting moves
+		// the guest's shares and history onto the account.
 		if (!person.isGuest) {
 			if (existing)
 				return {
@@ -137,11 +174,6 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 					invitation: null,
 					groupName: group.name,
 				};
-			if (input.phone && !phone)
-				throw new AppError(
-					"CONFLICT",
-					"Only the account holder can attach a phone to a registered account",
-				);
 			// A guest already stands in for this address, so their shares and
 			// payments wait on that invitation: accepting it moves them onto the
 			// account. Adding the account alongside would strand that history.
@@ -178,50 +210,22 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 								}),
 					groupName: group.name,
 				};
-			const [added] = await tx
-				.insert(s.member)
-				.values({
-					id: id(),
-					organizationId: input.groupId,
-					userId: person.id,
-					role,
-					weight: input.weight ?? 1,
-					createdAt: new Date(),
-				})
-				.returning();
-			// An invitation sent before people were added directly has nothing
-			// left to do.
-			await tx
-				.update(s.invitation)
-				.set({ status: "accepted" })
-				.where(
-					and(
-						eq(s.invitation.organizationId, input.groupId),
-						eq(s.invitation.email, person.email.toLowerCase()),
-						eq(s.invitation.status, "pending"),
-					),
-				);
-			await recordActivity(
-				tx,
-				activityRow(
-					input.groupId,
-					ctx.user.id,
-					"member.joined",
-					"member",
-					added.id,
-					{ userId: person.id },
-				),
-				[{ userId: person.id, deltaMinor: null }],
-			);
+			// The phone isn't attached: accepting would move it onto the account,
+			// and only the account holder can add a number to their account.
+			const standInGuest = await createGuest();
 			return {
-				userId: person.id,
-				member: added,
-				invitation: null,
+				userId: standInGuest.id,
+				member: await joinAsGuest(standInGuest.id),
+				invitation: await ensureInvitation(tx, ctx, {
+					groupId: input.groupId,
+					email: person.email.toLowerCase(),
+					role,
+					guestUserId: standInGuest.id,
+				}),
 				groupName: group.name,
-				notify: person.email,
 			};
 		}
-		if (input.phone && !phone) {
+		if (input.phone && !phone && !phoneTaken) {
 			// An admin in one group cannot attach a global channel to a guest used
 			// in other groups without also administering those groups.
 			const groups = await tx.query.member.findMany({
@@ -247,32 +251,7 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 				address: input.phone,
 			});
 		}
-		let membership = existing;
-		if (!membership) {
-			[membership] = await tx
-				.insert(s.member)
-				.values({
-					id: id(),
-					organizationId: input.groupId,
-					userId: person.id,
-					role: "member",
-					weight: input.weight ?? 1,
-					createdAt: new Date(),
-				})
-				.returning();
-			await recordActivity(
-				tx,
-				activityRow(
-					input.groupId,
-					ctx.user.id,
-					"member.joined",
-					"member",
-					membership.id,
-					{ userId: person.id, isGuest: true },
-				),
-				[{ userId: person.id, deltaMinor: null }],
-			);
-		}
+		const membership = existing ?? (await joinAsGuest(person.id));
 		const invite = input.email
 			? await ensureInvitation(tx, ctx, {
 					groupId: input.groupId,
@@ -288,13 +267,6 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 			groupName: group.name,
 		};
 	});
-	if ("notify" in result && result.notify)
-		await notifyAddedMember(ctx, {
-			email: result.notify,
-			groupId: input.groupId,
-			groupName: result.groupName,
-			memberId: result.member.id,
-		});
 	return {
 		userId: result.userId,
 		member: result.member,
@@ -302,39 +274,6 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 			? await deliverInvitation(ctx, result.invitation, result.groupName)
 			: null,
 	};
-}
-
-/** Emails someone with an account that they were added to a group. */
-async function notifyAddedMember(
-	ctx: Ctx,
-	added: {
-		email: string;
-		groupId: string;
-		groupName: string;
-		memberId: string;
-	},
-) {
-	if (!process.env.RESEND_API_KEY || !process.env.EMAIL_FROM) return;
-	const [{ env }, { sendEmail }] = await Promise.all([
-		import("#/env"),
-		import("#/server/email"),
-	]);
-	runInBackground(
-		sendEmail(
-			added.email,
-			{
-				kind: "added-to-group",
-				url: new URL(
-					`/app/groups/${added.groupId}`,
-					env.BETTER_AUTH_URL,
-				).toString(),
-				groupName: added.groupName,
-				inviterName: ctx.user.name,
-			},
-			emailKey("added-to-group", added.memberId),
-		),
-		{ component: "email", kind: "added-to-group" },
-	);
 }
 
 const placeholderDomain = "@guests.eventual.invalid";
