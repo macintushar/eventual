@@ -199,12 +199,14 @@ test("someone with an account is invited, not added, and the group sees none of 
 		assert.equal(standIn?.name, "Charita");
 		assert.equal(standIn?.upiVpa ?? null, null);
 		assert.ok(!JSON.stringify(before).includes("Private bio"));
-		// The typed phone is never attached to X's account through the guest.
-		assert.equal(
-			(await f.db.query.channelIdentity.findMany()).filter(
-				(row) => row.address === "+919812345678",
-			).length,
-			0,
+		// The typed phone sits on the stand-in, as it would for an address with
+		// no account, and nothing is attached to X's account before they accept.
+		assert.equal(standIn?.phone, "+919812345678");
+		assert.deepEqual(
+			(await f.db.query.channelIdentity.findMany())
+				.filter((row) => row.address === "+919812345678")
+				.map((row) => row.userId),
+			[added.userId],
 		);
 
 		await acceptInvitation(f.x, {
@@ -213,6 +215,46 @@ test("someone with an account is invited, not added, and the group sees none of 
 		const after = await listMembers(f.owner, { groupId: "G" });
 		assert.ok(after.some((row) => row.userId === "X"));
 		assert.ok(!after.some((row) => row.userId === added.userId));
+	} finally {
+		f.client.close();
+	}
+});
+
+test("the group sees the same thing whether or not an added email has an account", async () => {
+	const f = await fixture();
+	try {
+		// What the group sees, with the values that differ per guest by design
+		// (ids, the typed email and phone) replaced by their type.
+		const seen = async (email: string, phone: string) => {
+			const added = await addMember(f.owner, {
+				groupId: "G",
+				name: "Someone",
+				email,
+				phone,
+			});
+			const row = (await listMembers(f.owner, { groupId: "G" })).find(
+				(member) => member.userId === added.userId,
+			);
+			assert.equal(row?.phone, phone);
+			assert.equal(row?.invitedEmail, email);
+			assert.ok(added.invitation);
+			return JSON.stringify(row, (key, value) =>
+				[
+					"userId",
+					"id",
+					"email",
+					"invitedEmail",
+					"phone",
+					"createdAt",
+				].includes(key)
+					? typeof value
+					: value,
+			);
+		};
+		assert.equal(
+			await seen("x@example.com", "+919811111111"),
+			await seen("nobody@example.com", "+919822222222"),
+		);
 	} finally {
 		f.client.close();
 	}

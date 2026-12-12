@@ -154,7 +154,7 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 		});
 		if (person.isGuest && credentials)
 			throw new AppError("CONFLICT", "Guest identity already has credentials");
-		const existing = await tx.query.member.findFirst({
+		let existing = await tx.query.member.findFirst({
 			where: and(
 				eq(s.member.organizationId, input.groupId),
 				eq(s.member.userId, person.id),
@@ -210,20 +210,11 @@ export async function addMember(ctx: Ctx, raw: AddMemberInput) {
 								}),
 					groupName: group.name,
 				};
-			// The phone isn't attached: accepting would move it onto the account,
-			// and only the account holder can add a number to their account.
-			const standInGuest = await createGuest();
-			return {
-				userId: standInGuest.id,
-				member: await joinAsGuest(standInGuest.id),
-				invitation: await ensureInvitation(tx, ctx, {
-					groupId: input.groupId,
-					email: person.email.toLowerCase(),
-					role,
-					guestUserId: standInGuest.id,
-				}),
-				groupName: group.name,
-			};
+			// From here the stand-in is added exactly like a guest for an address
+			// with no account, typed phone included, so what the group sees
+			// doesn't depend on whether the address has an account.
+			person = await createGuest();
+			existing = undefined;
 		}
 		if (input.phone && !phone && !phoneTaken) {
 			// An admin in one group cannot attach a global channel to a guest used
