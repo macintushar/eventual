@@ -4,6 +4,7 @@ import { withContext } from "@logtape/logtape";
 import { wrapFetchWithSentry } from "@sentry/tanstackstart-react";
 import handler, { createServerEntry } from "@tanstack/react-start/server-entry";
 import { getAppLogger } from "#/lib/logging";
+import { addSecurityHeaders } from "#/lib/security-headers";
 
 export default createServerEntry(
 	wrapFetchWithSentry({
@@ -24,7 +25,7 @@ export default createServerEntry(
 					else if (response.status >= 400)
 						logger.warning("Request rejected", properties);
 					else logger.info("Request completed", properties);
-					const headers = new Headers(response.headers);
+					const headers = addSecurityHeaders(new Headers(response.headers));
 					headers.set("X-Request-Id", requestId);
 					return new Response(response.body, {
 						status: response.status,
