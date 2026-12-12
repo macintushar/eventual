@@ -169,7 +169,10 @@ export const invitationDeliverySchema = z.object({
 
 export const addMemberResultSchema = z.object({
 	userId: z.string(),
-	/** Everyone added joins straight away, with or without an account. */
+	/**
+	 * Everyone added gets a place straight away. Someone with an account is
+	 * represented by a guest until they accept their invitation.
+	 */
 	member: membershipRecordSchema,
 	invitation: invitationDeliverySchema.nullable(),
 });
