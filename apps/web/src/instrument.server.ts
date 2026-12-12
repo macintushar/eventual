@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as Sentry from "@sentry/tanstackstart-react";
 
 import { configureLogging } from "#/lib/logging-config";
+import { scrubBreadcrumb, scrubSentryEvent } from "#/lib/scrub-url";
 
 const dsn = process.env.SENTRY_DSN;
 
@@ -13,20 +14,11 @@ Sentry.init({
 	release: process.env.VERCEL_GIT_COMMIT_SHA,
 	sendDefaultPii: false,
 	tracesSampleRate: process.env.NODE_ENV === "production" ? 0.1 : 1,
-	beforeSend(event) {
-		if (event.request) {
-			delete event.request.data;
-			delete event.request.cookies;
-			delete event.request.query_string;
-			if (event.request.headers) {
-				delete event.request.headers.Authorization;
-				delete event.request.headers.authorization;
-				delete event.request.headers.Cookie;
-				delete event.request.headers.cookie;
-			}
-		}
-		return event;
-	},
+	// Strip bodies, cookies, auth headers and every URL's query string: reset,
+	// verification and invite links carry their secret there.
+	beforeSend: scrubSentryEvent,
+	beforeSendTransaction: scrubSentryEvent,
+	beforeBreadcrumb: scrubBreadcrumb,
 });
 
 configureLogging({
