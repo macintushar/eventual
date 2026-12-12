@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/tanstackstart-react";
 
 import { configureLogging } from "#/lib/logging-config";
+import { scrubBreadcrumb, scrubSentryEvent } from "#/lib/scrub-url";
 
 const dsn = import.meta.env.VITE_SENTRY_DSN;
 
@@ -17,20 +18,11 @@ Sentry.init({
 	// Keep ambient recording off; retain context only for sessions that error.
 	replaysSessionSampleRate: 0,
 	replaysOnErrorSampleRate: 1,
-	beforeSend(event) {
-		if (event.request) {
-			delete event.request.data;
-			delete event.request.cookies;
-			delete event.request.query_string;
-			if (event.request.headers) {
-				delete event.request.headers.Authorization;
-				delete event.request.headers.authorization;
-				delete event.request.headers.Cookie;
-				delete event.request.headers.cookie;
-			}
-		}
-		return event;
-	},
+	// Strip bodies, cookies, auth headers and every URL's query string: reset,
+	// verification and invite links carry their secret there.
+	beforeSend: scrubSentryEvent,
+	beforeSendTransaction: scrubSentryEvent,
+	beforeBreadcrumb: scrubBreadcrumb,
 });
 
 configureLogging({

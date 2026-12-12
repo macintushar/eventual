@@ -393,3 +393,20 @@ test("marking a share paid updates the share and keeps the closed composer idle"
 		expect(deleted.ok(), await deleted.text()).toBeTruthy();
 	}
 });
+
+test.describe("signed out", () => {
+	test.use({ storageState: { cookies: [], origins: [] } });
+
+	test("a reset link's token leaves the address bar and the form stays usable", async ({
+		page,
+	}) => {
+		await page.goto("/reset-password?token=e2e-reset-token");
+		await expect(page).toHaveURL(/\/reset-password$/);
+		await expect(
+			page.getByRole("button", { name: "Update password" }),
+		).toBeVisible();
+		await expect(
+			page.getByText("This reset link is invalid or expired."),
+		).toHaveCount(0);
+	});
+});

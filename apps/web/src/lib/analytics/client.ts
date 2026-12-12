@@ -1,5 +1,7 @@
 import posthog from "posthog-js";
 
+import { scrubPostHogEvent } from "#/lib/scrub-url";
+
 const projectToken = import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
 
 if (typeof window !== "undefined" && projectToken) {
@@ -12,6 +14,9 @@ if (typeof window !== "undefined" && projectToken) {
 		capture_exceptions: false,
 		disable_session_recording: true,
 		person_profiles: "identified_only",
+		// Automatic URL properties keep the query string, so reset and invite
+		// tokens would reach PostHog on $pageleave and on person properties.
+		before_send: scrubPostHogEvent,
 	});
 }
 
