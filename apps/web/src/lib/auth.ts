@@ -263,7 +263,7 @@ export const auth = betterAuth({
 		apiKey({
 			references: "user",
 			// Lets full account access keys act as their owner on Better Auth's
-			// group and profile endpoints. Every key is gated before it gets
+			// session and profile endpoints. Every key is gated before it gets
 			// there — see src/routes/api/auth/$.ts — and our own API verifies
 			// keys itself (src/server/context.ts), so this never widens a scope.
 			enableSessionForAPIKeys: true,

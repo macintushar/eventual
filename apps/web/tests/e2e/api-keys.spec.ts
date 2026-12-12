@@ -231,12 +231,22 @@ const SCOPED_KEYS = ["transactional", "management", "only expense:delete"];
 /* Better Auth endpoints a full access key may use; everything else is closed. */
 const FULL_ACCESS_AUTH: [Method, string][] = [
 	["GET", "/api/auth/get-session"],
+	["POST", "/api/auth/update-user"],
+];
+/* Better Auth's own group endpoints: closed to everyone, cookies included. */
+const GROUP_AUTH: [Method, string][] = [
 	["GET", "/api/auth/organization/list"],
+	["GET", "/api/auth/organization/get-full-organization"],
 	["POST", "/api/auth/organization/create"],
+	["POST", "/api/auth/organization/update"],
+	["POST", "/api/auth/organization/delete"],
+	["POST", "/api/auth/organization/add-member"],
 	["POST", "/api/auth/organization/invite-member"],
+	["POST", "/api/auth/organization/accept-invitation"],
 	["POST", "/api/auth/organization/remove-member"],
 	["POST", "/api/auth/organization/update-member-role"],
-	["POST", "/api/auth/update-user"],
+	["POST", "/api/auth/organization/leave"],
+	["POST", "/api/auth/organization/set-active"],
 ];
 const CREDENTIAL_AUTH: [Method, string][] = [
 	["POST", "/api/auth/change-password"],
@@ -281,6 +291,25 @@ test("scoped keys are refused by every Better Auth endpoint", async () => {
 				failures.push(`${key.name}: ${method} ${path} → ${response.status()}`);
 		}
 	expect(failures, failures.join("\n")).toEqual([]);
+});
+
+test("Better Auth's group endpoints are closed to every caller", async () => {
+	const callers: [string, Record<string, string>, APIRequestContext][] = [
+		["signed in", {}, session],
+		["full access key", { "x-api-key": keyNamed("full").secret }, bare],
+		["no credentials", {}, bare],
+	];
+	const failures: string[] = [];
+	for (const [name, headers, context] of callers)
+		for (const [method, path] of GROUP_AUTH) {
+			const response = await send(method, path, headers, context);
+			if (response.status() !== 404)
+				failures.push(`${name}: ${method} ${path} → ${response.status()}`);
+		}
+	expect(failures, failures.join("\n")).toEqual([]);
+	// Groups are still listed through the app's own API.
+	const groups = await session.get("/api/v1/groups");
+	expect(groups.status()).toBe(200);
 });
 
 test("full access keys must expire within 90 days", async () => {
@@ -333,8 +362,6 @@ test("a full access key acts as its owner on Better Auth, but never on credentia
 		await send("GET", "/api/auth/get-session", headers),
 	);
 	expect(whoami?.user?.id).toBe("A");
-	const groups = await send("GET", "/api/auth/organization/list", headers);
-	expect(groups.status()).toBe(200);
 	const failures: string[] = [];
 	for (const [method, path] of FULL_ACCESS_AUTH) {
 		const response = await send(method, path, headers);
