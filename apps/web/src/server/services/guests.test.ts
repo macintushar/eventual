@@ -220,6 +220,40 @@ test("someone with an account is invited, not added, and the group sees none of 
 	}
 });
 
+test("accepting keeps the account's own phone and drops the one the admin typed", async () => {
+	const f = await fixture();
+	try {
+		await f.db.insert(schema.channelIdentity).values({
+			id: "phone-X",
+			userId: "X",
+			channel: "phone",
+			address: "+919800000001",
+			verifiedAt: new Date(),
+		});
+		const added = await addMember(f.owner, {
+			groupId: "G",
+			name: "Charita",
+			email: "x@example.com",
+			phone: "+919812345678",
+		});
+		assert.ok(added.invitation);
+		await acceptInvitation(f.x, {
+			invitationId: added.invitation.invitationId,
+		});
+		const phones = await f.db.query.channelIdentity.findMany({
+			where: eq(schema.channelIdentity.channel, "phone"),
+		});
+		assert.deepEqual(
+			phones.map((row) => [row.userId, row.address]),
+			[["X", "+919800000001"]],
+		);
+		const members = await listMembers(f.owner, { groupId: "G" });
+		assert.equal(members.filter((row) => row.userId === "X").length, 1);
+	} finally {
+		f.client.close();
+	}
+});
+
 test("the group sees the same thing whether or not an added email has an account", async () => {
 	const f = await fixture();
 	try {

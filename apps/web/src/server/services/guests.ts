@@ -762,10 +762,28 @@ export async function mergeGuestIdentity(
 		.update(s.expenseTemplate)
 		.set({ createdByUserId: to })
 		.where(eq(s.expenseTemplate.createdByUserId, from));
-	await tx
-		.update(s.channelIdentity)
-		.set({ userId: to })
-		.where(eq(s.channelIdentity.userId, from));
+	// Contact details an admin typed for the guest only fill a gap. Where the
+	// account already has its own address on a channel, that one stays and
+	// the guest's is dropped, so accepting never replaces or doubles it.
+	const owned = await tx.query.channelIdentity.findMany({
+		where: eq(s.channelIdentity.userId, to),
+	});
+	const ownedChannels = new Set(owned.map((row) => row.channel));
+	for (const row of await tx.query.channelIdentity.findMany({
+		where: eq(s.channelIdentity.userId, from),
+	})) {
+		if (ownedChannels.has(row.channel))
+			await tx
+				.delete(s.channelIdentity)
+				.where(eq(s.channelIdentity.id, row.id));
+		else {
+			await tx
+				.update(s.channelIdentity)
+				.set({ userId: to })
+				.where(eq(s.channelIdentity.id, row.id));
+			ownedChannels.add(row.channel);
+		}
+	}
 	for (const row of activities) {
 		await tx
 			.update(s.activity)
