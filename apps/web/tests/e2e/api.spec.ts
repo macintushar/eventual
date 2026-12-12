@@ -229,3 +229,23 @@ test("expense writes change authoritative summaries and delete returns the affec
 	}
 	expect(await (await request.get(path)).json()).toEqual(before);
 });
+
+test("pages and API responses carry the security headers", async ({
+	request,
+}) => {
+	for (const path of ["/login", "/app", "/api/v1/health", "/api/v1/groups"]) {
+		const headers = (await request.get(path)).headers();
+		expect(headers["content-security-policy"], path).toContain(
+			"frame-ancestors 'none'",
+		);
+		expect(headers["x-frame-options"], path).toBe("DENY");
+		expect(headers["x-content-type-options"], path).toBe("nosniff");
+		expect(headers["referrer-policy"], path).toBe(
+			"strict-origin-when-cross-origin",
+		);
+		expect(headers["permissions-policy"], path).toContain("camera=()");
+		expect(headers["strict-transport-security"], path).toContain(
+			"includeSubDomains",
+		);
+	}
+});
