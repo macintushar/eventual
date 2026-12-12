@@ -31,7 +31,7 @@ export const statement = {
 	category: ["read", "create", "update", "delete"],
 	/**
 	 * Key-only: act as the owner on account-level surfaces (profile, the app's
-	 * own pages, Better Auth's group endpoints). No group role grants it.
+	 * own pages, Better Auth's session endpoint). No group role grants it.
 	 */
 	account: ["impersonate"],
 } as const;

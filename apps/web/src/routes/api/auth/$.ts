@@ -9,23 +9,36 @@ import { canImpersonate, type Permissions } from "#/lib/permissions";
 import { pendingVerificationCookie } from "#/server/pending-verification";
 
 /**
+ * Better Auth's organization plugin publishes its own group endpoints
+ * (create, invite, remove, change roles, delete, leave...). The app never
+ * calls them: groups go through our own operations, which check balances,
+ * guests and roles and write the activity log. Left open, they let anyone
+ * signed in skip those checks, so they are closed for every caller.
+ */
+const CLOSED_PREFIX = "/api/auth/organization/";
+
+function refuseClosed(request: Request) {
+	if (!new URL(request.url).pathname.startsWith(CLOSED_PREFIX)) return null;
+	return Response.json(
+		{ code: "NOT_FOUND", message: "Not found" },
+		{ status: 404 },
+	);
+}
+
+/**
  * Better Auth treats a valid API key as its owner's session
  * (`enableSessionForAPIKeys`), and knows nothing about our scopes. So keys are
  * stopped here unless they opted into full account access, and even then only
- * reach the group and profile endpoints: credentials (password, email,
+ * reach the session and profile endpoints: credentials (password, email,
  * sessions, account deletion, API keys) stay cookie-only for every key.
  */
 const KEY_PATHS = ["/api/auth/get-session", "/api/auth/update-user"];
-const KEY_PREFIXES = ["/api/auth/organization/"];
 
 async function refuseApiKey(request: Request) {
 	const key = presentedApiKey(request.headers);
 	if (!key) return null;
 	const path = new URL(request.url).pathname;
-	if (
-		KEY_PATHS.includes(path) ||
-		KEY_PREFIXES.some((prefix) => path.startsWith(prefix))
-	) {
+	if (KEY_PATHS.includes(path)) {
 		const result = await auth.api.verifyApiKey({ body: { key } });
 		if (
 			result.valid &&
@@ -43,7 +56,11 @@ async function refuseApiKey(request: Request) {
 }
 
 async function handleGet(request: Request) {
-	return (await refuseApiKey(request)) ?? handleAuth(request);
+	return (
+		refuseClosed(request) ??
+		(await refuseApiKey(request)) ??
+		handleAuth(request)
+	);
 }
 
 async function handleAuth(request: Request) {
@@ -56,7 +73,7 @@ async function handleAuth(request: Request) {
 }
 
 async function handlePost(request: Request) {
-	const refused = await refuseApiKey(request);
+	const refused = refuseClosed(request) ?? (await refuseApiKey(request));
 	if (refused) return refused;
 	if (new URL(request.url).pathname !== "/api/auth/sign-in/email")
 		return handleAuth(request);
