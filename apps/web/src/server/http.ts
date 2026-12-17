@@ -165,18 +165,26 @@ export function enforceOperationScope(ctx: Ctx, operation: Operation) {
 		throw new AppError("FORBIDDEN", `API key lacks ${operation.scope}`);
 }
 
-async function idempotentExecution(
-	request: Request,
+/**
+ * Runs a mutation at most once per caller, operation and key. A retry with
+ * the same key and input gets the first response back; the same key with
+ * different input is refused. REST reads the key from the `Idempotency-Key`
+ * header and MCP from the tool's `idempotencyKey` argument, so both surfaces
+ * share one table and one set of rules.
+ */
+export async function runIdempotent(
 	ctx: Ctx,
 	operation: Operation,
+	rawKey: string | null | undefined,
 	input: unknown,
 	run: () => Promise<unknown>,
+	surface: "rest" | "mcp" = "rest",
 ) {
 	if (!("idempotent" in operation) || !operation.idempotent) return run();
-	const key = request.headers.get("idempotency-key")?.trim();
+	const key = rawKey?.trim();
 	if (!key) return run();
 	if (key.length > 200)
-		throw new AppError("VALIDATION", "Idempotency-Key is too long");
+		throw new AppError("VALIDATION", "Idempotency key is too long");
 	const requestHash = createHash("sha256")
 		.update(stableJson(input))
 		.digest("hex");
@@ -208,22 +216,27 @@ async function idempotentExecution(
 		if (existing.requestHash !== requestHash)
 			throw new AppError(
 				"CONFLICT",
-				"Idempotency-Key was already used with different input",
+				"Idempotency key was already used with different input",
 			);
 		if (existing.responseJson !== null)
 			return JSON.parse(existing.responseJson);
 		throw new AppError(
 			"CONFLICT",
-			"Idempotent request is in progress; use a new key if the original request did not complete",
+			"A request with this idempotency key is in progress or did not finish, and may have been saved. Check before retrying with a new key",
 		);
 	}
 	let result: unknown;
 	try {
 		result = await run();
 	} catch (error) {
-		await ctx.db
-			.delete(idempotencyKey)
-			.where(and(identity, eq(idempotencyKey.requestHash, requestHash)));
+		// An AppError is a refusal before anything was written, so the key is
+		// free to use again. Anything else (a timeout, a failed read after the
+		// write) may have saved the work, so the key stays taken and a retry
+		// is told so rather than writing it twice.
+		if (error instanceof AppError)
+			await ctx.db
+				.delete(idempotencyKey)
+				.where(and(identity, eq(idempotencyKey.requestHash, requestHash)));
 		throw error;
 	}
 	try {
@@ -233,7 +246,7 @@ async function idempotentExecution(
 			.where(and(identity, eq(idempotencyKey.requestHash, requestHash)));
 	} catch (error) {
 		reportError(error, {
-			surface: "rest",
+			surface,
 			operation: operation.name,
 			phase: "idempotency_response_persistence",
 		});
@@ -300,8 +313,12 @@ export async function dispatchApi(request: Request, splat: string) {
 		const ctx = await buildContext(request);
 		enforceOperationScope(ctx, route.operation);
 		const parsed = route.operation.input.parse(merged);
-		return idempotentExecution(request, ctx, route.operation, parsed, () =>
-			executeOperation(route.operation, ctx, parsed, route.surface),
+		return runIdempotent(
+			ctx,
+			route.operation,
+			request.headers.get("idempotency-key"),
+			parsed,
+			() => executeOperation(route.operation, ctx, parsed, route.surface),
 		);
 	});
 

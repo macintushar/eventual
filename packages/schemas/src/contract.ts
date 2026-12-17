@@ -140,7 +140,20 @@ type OperationContract = {
 	auth?: boolean;
 	/** The response is a file download rather than JSON. */
 	responseType?: "file";
-	mcp?: { tool: string; description: string; input?: z.ZodObject };
+	mcp?: {
+		tool: string;
+		/** Shared with the REST reference, so it must hold for both. */
+		description: string;
+		/** Added to the tool description only: how an agent should use it. */
+		guidance?: string;
+		/** A narrower input for agents. The operation still parses its own. */
+		input?: z.ZodObject;
+		/**
+		 * The tool takes an `idempotencyKey` argument, the MCP stand-in for
+		 * REST's `Idempotency-Key` header, so a retried call runs once.
+		 */
+		idempotencyKey?: "optional" | "required";
+	};
 	preset?: { legacyPath: string };
 };
 
@@ -215,6 +228,15 @@ export const operationContracts = [
 		output: groupDetailSchema,
 		scope: "group:create",
 		idempotent: true,
+		mcp: {
+			tool: "createGroup",
+			description: "Create a group. The caller becomes its owner.",
+			guidance:
+				"Returns the new group's id and its members, which start as just the caller. Add people with addGuest. Refused once the caller has created 10 groups in the last day, counting groups made in the Eventual app.",
+			// The server makes the slug; agents only name the group.
+			input: createGroupSchema.pick({ name: true }),
+			idempotencyKey: "required",
+		},
 	}),
 	defineOperation({
 		name: "group.get",
@@ -294,6 +316,12 @@ export const operationContracts = [
 		input: groupIdSchema,
 		output: z.array(memberSchema),
 		scope: "member:read",
+		mcp: {
+			tool: "listGroupMembers",
+			description: "List a group's members, including guests",
+			guidance:
+				"Returns each person's userId, name, isGuest, role and weight. Use these userIds for paidByUserId and participants in createExpense.",
+		},
 	}),
 	defineOperation({
 		name: "member.add",
@@ -304,6 +332,14 @@ export const operationContracts = [
 		output: addMemberResultSchema,
 		scope: "member:create",
 		idempotent: true,
+		mcp: {
+			tool: "addGuest",
+			description: "Add someone to a group",
+			guidance:
+				"Takes a name only. The person joins as a guest straight away, with no account, and nobody is emailed or texted; invitations stay in the Eventual app. Check listGroupMembers first so you don't add someone twice. At most 20 new guests per group a day through MCP.",
+			input: addMemberSchema.pick({ groupId: true, name: true }),
+			idempotencyKey: "required",
+		},
 	}),
 	defineOperation({
 		name: "member.role",
@@ -458,6 +494,9 @@ export const operationContracts = [
 		mcp: {
 			tool: "createExpense",
 			description: "Create and split an expense in its original currency",
+			guidance:
+				"This changes who owes whom, so confirm the amount, payer and split with the user before calling. Pass a fresh idempotencyKey for each new expense and reuse it only when retrying the same call, so a retry never logs the expense twice.",
+			idempotencyKey: "optional",
 		},
 	}),
 	defineOperation({

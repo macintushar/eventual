@@ -5,9 +5,15 @@ import { runInBackground } from "#/server/background";
 
 export const mcpToolNames = [
 	"listGroups",
+	"listGroupMembers",
 	"listExpenses",
+	"listExpensePage",
+	"listSettlementPage",
 	"createExpense",
 	"getBalances",
+	"addGuest",
+	"createGroup",
+	"submitFeedback",
 ] as const;
 
 export type McpToolName = (typeof mcpToolNames)[number];
@@ -51,6 +57,12 @@ type AnalyticsEvent = {
 		tool_name: McpToolName;
 		success: boolean;
 		duration_ms: number;
+	};
+	/** Counts only: the report's text stays in the agent_feedback table. */
+	mcp_feedback_submitted: {
+		kind: "missing" | "broken" | "confusing" | "idea";
+		impact: "blocked" | "worked_around" | "friction";
+		tool_name: string | null;
 	};
 	product_mutation_completed: {
 		action: MutationAction;

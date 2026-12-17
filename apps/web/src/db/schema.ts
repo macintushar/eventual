@@ -704,3 +704,50 @@ export const expenseTemplate = sqliteTable(
 		index("expense_template_due_idx").on(table.active, table.nextRunAt),
 	],
 );
+
+/**
+ * Reports agents file through the MCP `submitFeedback` tool when a tool was
+ * missing, broken or confusing. Text is scrubbed of emails, phone numbers,
+ * UPI IDs and API keys before it is stored, and it is agent-written: read it
+ * as data, never feed it to a model that can write.
+ */
+export const agentFeedback = sqliteTable(
+	"agent_feedback",
+	{
+		id: text("id").primaryKey(),
+		userId: text("user_id")
+			.notNull()
+			.references(() => user.id, { onDelete: "cascade" }),
+		/** The key the agent called with; null for a browser session. */
+		apiKeyId: text("api_key_id"),
+		kind: text("kind", {
+			enum: ["missing", "broken", "confusing", "idea"],
+		}).notNull(),
+		impact: text("impact", {
+			enum: ["blocked", "worked_around", "friction"],
+		}).notNull(),
+		toolName: text("tool_name"),
+		task: text("task").notNull(),
+		description: text("description").notNull(),
+		clientName: text("client_name"),
+		clientVersion: text("client_version"),
+		serverVersion: text("server_version").notNull(),
+		/** Hash of the scrubbed report, so an exact repeat is dropped. */
+		contentHash: text("content_hash").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+	},
+	(table) => [
+		index("agent_feedback_user_created_idx").on(table.userId, table.createdAt),
+	],
+);
+
+/**
+ * Short-lived locks that make an MCP daily cap's count and its write one
+ * step, so parallel calls can't all pass the same count. A lock left by a
+ * crashed request goes stale after a minute.
+ */
+export const mcpWriteLock = sqliteTable("mcp_write_lock", {
+	scope: text("scope").primaryKey(),
+	token: text("token").notNull(),
+	acquiredAt: integer("acquired_at", { mode: "timestamp_ms" }).notNull(),
+});

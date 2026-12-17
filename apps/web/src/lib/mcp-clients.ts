@@ -9,11 +9,15 @@ export const KEY = "ev_your_api_key";
 
 export const MCP_TOOLS = [
 	["listGroups", "Your groups and your balance in each"],
+	["listGroupMembers", "Who is in a group, guests included"],
 	["listExpenses", "Recent expenses in a group"],
 	["listExpensePage", "Older expenses, a page at a time, with filters"],
 	["listSettlementPage", "Payment history, a page at a time"],
 	["createExpense", "Log an expense with any split method"],
 	["getBalances", "Who owes whom, with simplified transfers"],
+	["addGuest", "Add someone to a group by name"],
+	["createGroup", "Start a new group"],
+	["submitFeedback", "Tell the Eventual team a tool was missing or broken"],
 ] as const;
 
 export type McpClient = {

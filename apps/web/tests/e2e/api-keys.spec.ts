@@ -366,11 +366,13 @@ test("MCP lists exactly the tools each key may call", async () => {
 		const listed = new Set<string>(
 			(body?.result?.tools ?? []).map((tool: { name: string }) => tool.name),
 		);
-		const expected = new Set(
-			spec
+		// submitFeedback reads and writes no group data, so every key gets it.
+		const expected = new Set([
+			"submitFeedback",
+			...spec
 				.filter((op) => op.mcpTool && op.scope && allows(key.grants, op.scope))
 				.map((op) => op.mcpTool as string),
-		);
+		]);
 		const extra = [...listed].filter((tool) => !expected.has(tool));
 		const missing = [...expected].filter((tool) => !listed.has(tool));
 		if (extra.length || missing.length)

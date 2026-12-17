@@ -47,7 +47,7 @@ test("MCP serves 2026-07-28 clients without a handshake", async () => {
 		const { tools } = await client.listTools();
 		assert.deepEqual(
 			tools.map((tool) => tool.name),
-			["getBalances"],
+			["getBalances", "submitFeedback"],
 		);
 	} finally {
 		await client.close();
@@ -70,7 +70,7 @@ test("MCP still serves 2025-era clients that initialize first", async () => {
 		const { tools } = await client.listTools();
 		assert.deepEqual(
 			tools.map((tool) => tool.name),
-			["getBalances"],
+			["getBalances", "submitFeedback"],
 		);
 	} finally {
 		await client.close();
@@ -94,7 +94,7 @@ test("MCP answers a bare tools/list as JSON, as it did before", async () => {
 	const body = await response.json();
 	assert.deepEqual(
 		body.result.tools.map((tool: { name: string }) => tool.name),
-		["getBalances"],
+		["getBalances", "submitFeedback"],
 	);
 });
 

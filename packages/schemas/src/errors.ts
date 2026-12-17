@@ -7,6 +7,7 @@ export const errorCodes = [
 	"VALIDATION",
 	"EXPENSE_LOCKED",
 	"CONFLICT",
+	"RATE_LIMITED",
 	"INTERNAL",
 ] as const;
 export type ErrorCode = (typeof errorCodes)[number];
@@ -18,6 +19,7 @@ export const errorStatus: Record<ErrorCode, number> = {
 	VALIDATION: 422,
 	EXPENSE_LOCKED: 409,
 	CONFLICT: 409,
+	RATE_LIMITED: 429,
 	INTERNAL: 500,
 };
 
