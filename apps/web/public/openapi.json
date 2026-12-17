@@ -3,7 +3,7 @@
   "info": {
     "title": "Eventual API",
     "version": "1.0.0",
-    "description": "Everything you can do in Eventual (groups, expenses, balances and settling up) is available over HTTP. The app, the iOS Shortcut and the MCP server all use this API.\n\n## Quick start\n\n1. Create a key under **Settings → API keys**. It's only shown once.\n2. Send it in an `x-api-key` header on every request.\n3. Start with your groups, then read or add expenses in one.\n\n```bash\ncurl https://eventual.macintushar.xyz/api/v1/groups \\\n  -H \"x-api-key: ev_your_api_key\"\n```\n\n## Authentication\n\nRequests accept any one of these:\n\n| Method | Header | Use it for |\n| --- | --- | --- |\n| API key | `x-api-key: ev_…` | Scripts, shortcuts and integrations |\n| Bearer token | `Authorization: Bearer ev_…` | Clients that only support bearer auth |\n| Session cookie | `better-auth.session_token` | The web app, same origin only |\n\nGive each device or integration its own key so you can revoke them separately. A key acts as you, with the same access you have in each group.\n\n## Money\n\nAmounts are integers in the currency's **minor unit**, so `amountMinor: 120050` in `INR` is ₹1,200.50. Every amount comes with an ISO 4217 `currency` code. Balances are reported per currency and never converted.\n\n## Errors\n\nFailed requests return a JSON body with a stable `code` you can branch on, plus a human-readable `message`:\n\n```json\n{ \"error\": { \"code\": \"NOT_FOUND\", \"message\": \"Group not found\" } }\n```\n\n| Status | Code | Meaning |\n| --- | --- | --- |\n| 401 | `UNAUTHENTICATED` | Missing, expired or revoked credentials |\n| 403 | `FORBIDDEN` | Signed in, but your role doesn't allow this |\n| 404 | `NOT_FOUND` | It doesn't exist, or you can't see it |\n| 409 | `EXPENSE_LOCKED` | A share is marked paid; unmark it before editing |\n| 409 | `CONFLICT` | The request clashes with the current state |\n| 422 | `VALIDATION` | The body or query failed validation; see `details` |\n| 500 | `INTERNAL` | Something broke on our side |\n\n## Pagination\n\nThe `/v2` list endpoints are cursor-paginated. Pass `limit` (1–100, default 30), then send the returned `nextCursor` back with the same filters to get the next page. A missing `nextCursor` means you've reached the end."
+    "description": "Everything you can do in Eventual (groups, expenses, balances and settling up) is available over HTTP. The app, the iOS Shortcut and the MCP server all use this API.\n\n## Quick start\n\n1. Create a key under **Settings → API keys**. It's only shown once.\n2. Send it in an `x-api-key` header on every request.\n3. Start with your groups, then read or add expenses in one.\n\n```bash\ncurl https://eventual.macintushar.xyz/api/v1/groups \\\n  -H \"x-api-key: ev_your_api_key\"\n```\n\n## Authentication\n\nRequests accept any one of these:\n\n| Method | Header | Use it for |\n| --- | --- | --- |\n| API key | `x-api-key: ev_…` | Scripts, shortcuts and integrations |\n| Bearer token | `Authorization: Bearer ev_…` | Clients that only support bearer auth |\n| Session cookie | `better-auth.session_token` | The web app, same origin only |\n\nGive each device or integration its own key so you can revoke them separately. A key acts as you, with the same access you have in each group.\n\n## Money\n\nAmounts are integers in the currency's **minor unit**, so `amountMinor: 120050` in `INR` is ₹1,200.50. Every amount comes with an ISO 4217 `currency` code. Balances are reported per currency and never converted.\n\n## Errors\n\nFailed requests return a JSON body with a stable `code` you can branch on, plus a human-readable `message`:\n\n```json\n{ \"error\": { \"code\": \"NOT_FOUND\", \"message\": \"Group not found\" } }\n```\n\n| Status | Code | Meaning |\n| --- | --- | --- |\n| 401 | `UNAUTHENTICATED` | Missing, expired or revoked credentials |\n| 403 | `FORBIDDEN` | Signed in, but your role doesn't allow this |\n| 404 | `NOT_FOUND` | It doesn't exist, or you can't see it |\n| 409 | `EXPENSE_LOCKED` | A share is marked paid; unmark it before editing |\n| 409 | `CONFLICT` | The request clashes with the current state |\n| 422 | `VALIDATION` | The body or query failed validation; see `details` |\n| 429 | `RATE_LIMITED` | Too many of these today; try again tomorrow |\n| 500 | `INTERNAL` | Something broke on our side |\n\n## Pagination\n\nThe `/v2` list endpoints are cursor-paginated. Pass `limit` (1–100, default 30), then send the returned `nextCursor` back with the same filters to get the next page. A missing `nextCursor` means you've reached the end."
   },
   "servers": [
     {
@@ -730,8 +730,9 @@
       "post": {
         "operationId": "group.create",
         "summary": "Create a group",
-        "description": "API keys need the `group:create` scope.",
+        "description": "Create a group. The caller becomes its owner.\n\nAPI keys need the `group:create` scope.",
         "x-required-scope": "group:create",
+        "x-mcp-tool": "createGroup",
         "tags": [
           "group"
         ],
@@ -2270,8 +2271,9 @@
       "get": {
         "operationId": "member.list",
         "summary": "List members",
-        "description": "API keys need the `member:read` scope.",
+        "description": "List a group's members, including guests\n\nAPI keys need the `member:read` scope.",
         "x-required-scope": "member:read",
+        "x-mcp-tool": "listGroupMembers",
         "tags": [
           "member"
         ],
@@ -2431,8 +2433,9 @@
       "post": {
         "operationId": "member.add",
         "summary": "Add a member",
-        "description": "API keys need the `member:create` scope.",
+        "description": "Add someone to a group\n\nAPI keys need the `member:create` scope.",
         "x-required-scope": "member:create",
+        "x-mcp-tool": "addGuest",
         "tags": [
           "member"
         ],
@@ -15856,6 +15859,7 @@
                   "VALIDATION",
                   "EXPENSE_LOCKED",
                   "CONFLICT",
+                  "RATE_LIMITED",
                   "INTERNAL"
                 ]
               },

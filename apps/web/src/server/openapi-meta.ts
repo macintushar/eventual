@@ -51,6 +51,7 @@ Failed requests return a JSON body with a stable \`code\` you can branch on, plu
 | 409 | \`EXPENSE_LOCKED\` | A share is marked paid; unmark it before editing |
 | 409 | \`CONFLICT\` | The request clashes with the current state |
 | 422 | \`VALIDATION\` | The body or query failed validation; see \`details\` |
+| 429 | \`RATE_LIMITED\` | Too many of these today; try again tomorrow |
 | 500 | \`INTERNAL\` | Something broke on our side |
 
 ## Pagination

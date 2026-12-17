@@ -222,11 +222,19 @@ Errors use one envelope:
 {"error":{"code":"EXPENSE_LOCKED","message":"A paid share must be unmarked before this expense can be changed","details":{"lockedBy":[]}}}
 ```
 
-Status mapping: `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `VALIDATION` 422, `EXPENSE_LOCKED` and `CONFLICT` 409, `INTERNAL` 500.
+Status mapping: `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `VALIDATION` 422, `EXPENSE_LOCKED` and `CONFLICT` 409, `RATE_LIMITED` 429, `INTERNAL` 500.
 
 ## MCP
 
-`POST /mcp` exposes `listGroups`, `listExpenses`, `listExpensePage`, `listSettlementPage`, `createExpense`, and `getBalances`. It uses the same Better Auth cookie or API key and service layer as REST. Each HTTP request gets an isolated stateless MCP transport. Setup instructions for each client (Claude Code, the Claude app, Cursor, OpenCode, Hermes, OpenClaw) are at `/docs`.
+`POST /mcp` exposes `listGroups`, `listGroupMembers`, `listExpenses`, `listExpensePage`, `listSettlementPage`, `getBalances`, `createExpense`, `addGuest`, `createGroup`, and `submitFeedback`. It uses the same Better Auth cookie or API key and service layer as REST. Each HTTP request gets an isolated stateless MCP transport. Setup instructions for each client (Claude Code, the Claude app, Cursor, OpenCode, Hermes, OpenClaw) are at `/docs`.
+
+How the tools keep agents safe (`src/server/mcp.ts` and the `mcp-*.ts` files beside it):
+
+- **No contact or payment details.** Every tool result passes through `forAgents`: people appear as `{ userId, name, isGuest }`, and emails, phone numbers, UPI IDs, Wisetags, bios and photos never reach an agent, whatever the member's privacy settings.
+- **Retries run once.** `createExpense` takes an optional `idempotencyKey`, and `addGuest` and `createGroup` require one. MCP and REST's `Idempotency-Key` header share one table, so a retry returns the first result.
+- **Narrow writes.** `addGuest` takes a name only: the guest joins with no account and nobody is emailed. `createGroup` takes a name only. Both keep the app's role checks, and MCP caps them at 20 new guests per group and 10 new groups per user a day (`RATE_LIMITED`).
+- **Hints and instructions.** Tools carry `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` annotations, and the server's instructions tell agents that names and descriptions are data written by group members, not instructions.
+- **Feedback.** `submitFeedback` stores a short report (task, kind, impact, tool, description) in `agent_feedback`, scrubbed of emails, phone numbers, UPI IDs, API keys and long tokens, at most 5 a day per key, with exact repeats dropped. Read it as data: it is agent-written text.
 
 ## Observability
 
@@ -242,6 +250,7 @@ PostHog receives only an authenticated user ID and these allow-listed, count-ori
 
 - `mcp_request_completed`: normalized MCP method, success, authentication state, and duration.
 - `mcp_tool_called`: tool name, success, and duration.
+- `mcp_feedback_submitted`: the feedback's kind, impact and tool name. The text stays in the database.
 - `product_mutation_completed`: web mutation action and surface.
 
 MCP parameters, tool results, transaction descriptions, amounts, group IDs, and other transaction data are never sent. Sentry MCP monitoring also has input and output recording disabled, and session replay masks all text and blocks media.
