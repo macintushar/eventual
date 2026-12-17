@@ -514,7 +514,7 @@ test("createGroup makes the caller owner and stops at 10 a day", async () => {
 			idempotencyKey: "group-number-11",
 		});
 		assert.equal(capped.isError, true);
-		assert.match(capped.text, /10 groups today/);
+		assert.match(capped.text, /10 groups in the last day/);
 		const listed = (await call(client, "listGroups", {})).json();
 		assert.equal(listed.length, 10);
 	} finally {
@@ -734,6 +734,39 @@ test("a retry after an unexpected failure doesn't write twice", async () => {
 		);
 		assert.equal(refusals, 2);
 	} finally {
+		db.close();
+	}
+});
+
+test("groups made in the app count toward the MCP group cap", async () => {
+	const { client: db, db: database, as } = await fixture();
+	const client = await connect(as("X"));
+	try {
+		const now = new Date();
+		// Ten groups made in the app today, owned by the caller.
+		for (let index = 1; index <= 10; index++) {
+			await database.insert(schema.organization).values({
+				id: `app-group-${index}`,
+				name: `App group ${index}`,
+				slug: `app-group-${index}`,
+				createdAt: now,
+			});
+			await database.insert(schema.member).values({
+				id: `m-app-group-${index}`,
+				organizationId: `app-group-${index}`,
+				userId: "X",
+				role: "owner",
+				createdAt: now,
+			});
+		}
+		const capped = await call(client, "createGroup", {
+			name: "From an agent",
+			idempotencyKey: "group-after-app-ones",
+		});
+		assert.equal(capped.isError, true);
+		assert.match(capped.text, /including any made in the Eventual app/);
+	} finally {
+		await client.close();
 		db.close();
 	}
 });

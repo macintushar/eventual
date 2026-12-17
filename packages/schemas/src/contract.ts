@@ -232,7 +232,7 @@ export const operationContracts = [
 			tool: "createGroup",
 			description: "Create a group. The caller becomes its owner.",
 			guidance:
-				"Returns the new group's id and its members, which start as just the caller. Add people with addGuest. At most 10 new groups a day through MCP.",
+				"Returns the new group's id and its members, which start as just the caller. Add people with addGuest. Refused once the caller has created 10 groups in the last day, counting groups made in the Eventual app.",
 			// The server makes the slug; agents only name the group.
 			input: createGroupSchema.pick({ name: true }),
 			idempotencyKey: "required",

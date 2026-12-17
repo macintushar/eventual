@@ -96,7 +96,11 @@ export async function assertGuestAllowance(ctx: Ctx, groupId: string) {
 	});
 }
 
-/** Groups the caller created (and so owns) in the last day. */
+/**
+ * Groups the caller created (and so owns) in the last day, by any route, as
+ * the guest cap counts guests. Agents can't then add groups on top of a busy
+ * day in the app; the app itself is never capped.
+ */
 export async function assertGroupAllowance(ctx: Ctx) {
 	return lockedCheck(ctx, `groups:${ctx.user.id}`, async () => {
 		const [row] = await ctx.db
@@ -113,7 +117,7 @@ export async function assertGroupAllowance(ctx: Ctx) {
 		if ((row?.total ?? 0) >= MCP_GROUPS_PER_USER_PER_DAY)
 			throw new AppError(
 				"RATE_LIMITED",
-				`You've created ${MCP_GROUPS_PER_USER_PER_DAY} groups today through MCP. Create more in the Eventual app, or try again tomorrow.`,
+				`You've created ${MCP_GROUPS_PER_USER_PER_DAY} groups in the last day, including any made in the Eventual app. Create more in the app, or try again tomorrow.`,
 			);
 	});
 }
