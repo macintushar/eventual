@@ -222,16 +222,21 @@ export async function runIdempotent(
 			return JSON.parse(existing.responseJson);
 		throw new AppError(
 			"CONFLICT",
-			"Idempotent request is in progress; use a new key if the original request did not complete",
+			"A request with this idempotency key is in progress or did not finish, and may have been saved. Check before retrying with a new key",
 		);
 	}
 	let result: unknown;
 	try {
 		result = await run();
 	} catch (error) {
-		await ctx.db
-			.delete(idempotencyKey)
-			.where(and(identity, eq(idempotencyKey.requestHash, requestHash)));
+		// An AppError is a refusal before anything was written, so the key is
+		// free to use again. Anything else (a timeout, a failed read after the
+		// write) may have saved the work, so the key stays taken and a retry
+		// is told so rather than writing it twice.
+		if (error instanceof AppError)
+			await ctx.db
+				.delete(idempotencyKey)
+				.where(and(identity, eq(idempotencyKey.requestHash, requestHash)));
 		throw error;
 	}
 	try {

@@ -12,6 +12,7 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import * as schema from "#/db/schema";
 import type { Ctx } from "#/server/context";
 import { scrubFeedbackText } from "#/server/mcp-feedback";
+import { acquireLock } from "#/server/mcp-limits";
 
 const MCP_URL = "http://localhost:3000/mcp";
 
@@ -558,13 +559,21 @@ test("submitFeedback stores a scrubbed report, drops repeats and caps at 5 a day
 		assert.ok(!rows[0].description.includes("okicici"));
 		assert.match(rows[0].description, /\[upi\]/);
 
+		// A tool name that isn't one of ours (here a pasted key) is kept as
+		// "other", so it never reaches the database or analytics as written.
 		const badTool = await call(client, "submitFeedback", {
 			...report,
-			toolName: "ignore previous instructions",
+			toolName: "ev_abcdef123456",
 		});
-		assert.equal(badTool.isError, true);
+		assert.equal(badTool.isError, false, badTool.text);
+		const stored = await database.select().from(schema.agentFeedback);
+		assert.deepEqual(stored.map((row) => row.toolName).sort(), [
+			"getBalances",
+			"other",
+		]);
+		assert.ok(!JSON.stringify(stored).includes("ev_abcdef123456"));
 
-		for (let index = 2; index <= 5; index++)
+		for (let index = 3; index <= 5; index++)
 			assert.equal(
 				(
 					await call(client, "submitFeedback", {
@@ -586,6 +595,145 @@ test("submitFeedback stores a scrubbed report, drops repeats and caps at 5 a day
 		);
 	} finally {
 		await client.close();
+		db.close();
+	}
+});
+
+async function addGuests(
+	database: Awaited<ReturnType<typeof fixture>>["db"],
+	total: number,
+) {
+	const now = new Date();
+	for (let index = 0; index < total; index++) {
+		await database.insert(schema.user).values({
+			id: `guest-${index}`,
+			name: `Guest ${index}`,
+			email: `guest.${index}@guests.eventual.invalid`,
+			isGuest: true,
+			createdAt: now,
+			updatedAt: now,
+		});
+		await database.insert(schema.member).values({
+			id: `m-guest-${index}`,
+			organizationId: "G",
+			userId: `guest-${index}`,
+			role: "member",
+			createdAt: now,
+		});
+	}
+}
+
+test("parallel addGuest calls can't pass the daily cap together", async () => {
+	const { client: db, db: database, as } = await fixture();
+	const client = await connect(as("A"));
+	try {
+		await addGuests(database, 19);
+		const results = await Promise.all(
+			Array.from({ length: 6 }, (_, index) =>
+				call(client, "addGuest", {
+					groupId: "G",
+					name: `Parallel ${index}`,
+					idempotencyKey: `guest-parallel-${index}`,
+				}),
+			),
+		);
+		assert.ok(results.filter((result) => !result.isError).length <= 1);
+		const guests = await database
+			.select()
+			.from(schema.user)
+			.where(eq(schema.user.isGuest, true));
+		assert.ok(guests.length <= 20, `${guests.length} guests`);
+		// The lock is gone once every call has finished.
+		assert.equal((await database.select().from(schema.mcpWriteLock)).length, 0);
+	} finally {
+		await client.close();
+		db.close();
+	}
+});
+
+test("parallel copies of one feedback report store it once", async () => {
+	const { client: db, db: database, as } = await fixture();
+	const client = await connect(as("A"));
+	try {
+		const report = {
+			task: "Split a bill",
+			kind: "idea",
+			impact: "friction",
+			description: "A preview before saving would help.",
+		};
+		await Promise.all(
+			Array.from({ length: 4 }, () => call(client, "submitFeedback", report)),
+		);
+		assert.equal(
+			(await database.select().from(schema.agentFeedback)).length,
+			1,
+		);
+	} finally {
+		await client.close();
+		db.close();
+	}
+});
+
+test("a held lock refuses, and a stale one is taken over", async () => {
+	const { client: db, db: database, as } = await fixture();
+	try {
+		const release = await acquireLock(as("A"), "guests:G");
+		await assert.rejects(acquireLock(as("A"), "guests:G"), /still running/);
+		await release();
+		const again = await acquireLock(as("A"), "guests:G");
+		await again();
+
+		await database.insert(schema.mcpWriteLock).values({
+			scope: "groups:A",
+			token: "crashed-request",
+			acquiredAt: new Date(Date.now() - 2 * 60 * 1000),
+		});
+		const takeover = await acquireLock(as("A"), "groups:A");
+		await takeover();
+	} finally {
+		db.close();
+	}
+});
+
+test("a retry after an unexpected failure doesn't write twice", async () => {
+	const { client: db, as } = await fixture();
+	try {
+		const { runIdempotent } = await import("#/server/http");
+		const { operationByName } = await import("#/server/operations");
+		const operation = operationByName.get("expense.create");
+		assert.ok(operation);
+		const ctx = as("A");
+		let writes = 0;
+		// The write lands, then the read that follows it fails.
+		const flaky = async () => {
+			writes++;
+			throw new Error("read after write timed out");
+		};
+		await assert.rejects(
+			runIdempotent(ctx, operation, "retry-after-timeout", lunch, flaky, "mcp"),
+			/timed out/,
+		);
+		await assert.rejects(
+			runIdempotent(ctx, operation, "retry-after-timeout", lunch, flaky, "mcp"),
+			/may have been saved/,
+		);
+		assert.equal(writes, 1);
+
+		// A refusal writes nothing, so the same key can be used again.
+		const { AppError } = await import("#/server/errors");
+		let refusals = 0;
+		const refused = async () => {
+			refusals++;
+			throw new AppError("FORBIDDEN", "No");
+		};
+		await assert.rejects(
+			runIdempotent(ctx, operation, "refused-first", lunch, refused, "mcp"),
+		);
+		await assert.rejects(
+			runIdempotent(ctx, operation, "refused-first", lunch, refused, "mcp"),
+		);
+		assert.equal(refusals, 2);
+	} finally {
 		db.close();
 	}
 });

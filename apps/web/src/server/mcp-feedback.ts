@@ -11,9 +11,9 @@ import { z } from "zod";
 import { agentFeedback } from "#/db/schema";
 import type { Ctx } from "#/server/context";
 import { AppError } from "#/server/errors";
-import { DAY_MS } from "#/server/mcp-limits";
+import { acquireLock, DAY_MS } from "#/server/mcp-limits";
 import { id } from "#/server/services/shared";
-import { captureEvent } from "#/server/telemetry";
+import { captureEvent, mcpToolNames } from "#/server/telemetry";
 
 export const FEEDBACK_PER_DAY = 5;
 
@@ -47,9 +47,11 @@ export const feedbackInput = z.object({
 	toolName: z
 		.string()
 		.trim()
-		.regex(/^[A-Za-z][A-Za-z0-9_]{0,63}$/, "Use the tool's name")
+		.max(64)
 		.optional()
-		.describe("The Eventual tool involved, if any."),
+		.describe(
+			"The Eventual tool involved, if any. Anything that isn't one of this server's tools is recorded as other.",
+		),
 	description: z
 		.string()
 		.trim()
@@ -98,23 +100,32 @@ const clean = (value: unknown, max: number) =>
 		? scrubFeedbackText(value).slice(0, max)
 		: null;
 
+/**
+ * Only this server's own tool names are kept. Anything else, which could be a
+ * pasted key or a sentence, becomes "other" before it is stored or counted.
+ */
+export function knownTool(name: string | undefined) {
+	if (!name) return null;
+	return (mcpToolNames as readonly string[]).includes(name) ? name : "other";
+}
+
 export type FeedbackClient = { name?: unknown; version?: unknown } | undefined;
 
-export async function submitFeedback(
+type Report = {
+	task: string;
+	kind: FeedbackInput["kind"];
+	impact: FeedbackInput["impact"];
+	toolName: string | null;
+	description: string;
+};
+
+/** Stores the report unless it repeats one or the key is over its cap. */
+async function storeFeedback(
 	ctx: Ctx,
-	input: FeedbackInput,
+	report: Report,
+	contentHash: string,
 	meta: { client: FeedbackClient; serverVersion: string },
 ) {
-	const report = {
-		task: scrubFeedbackText(input.task),
-		kind: input.kind,
-		impact: input.impact,
-		toolName: input.toolName ?? null,
-		description: scrubFeedbackText(input.description),
-	};
-	const contentHash = createHash("sha256")
-		.update(JSON.stringify(report))
-		.digest("hex");
 	const since = new Date(Date.now() - DAY_MS);
 	const mine = and(
 		eq(agentFeedback.userId, ctx.user.id),
@@ -125,7 +136,7 @@ export async function submitFeedback(
 		where: and(mine, eq(agentFeedback.contentHash, contentHash)),
 		columns: { id: true },
 	});
-	if (repeat) return { received: true };
+	if (repeat) return false;
 	const [row] = await ctx.db
 		.select({ total: count() })
 		.from(agentFeedback)
@@ -153,6 +164,34 @@ export async function submitFeedback(
 		contentHash,
 		createdAt: new Date(),
 	});
+	return true;
+}
+
+export async function submitFeedback(
+	ctx: Ctx,
+	input: FeedbackInput,
+	meta: { client: FeedbackClient; serverVersion: string },
+) {
+	const report = {
+		task: scrubFeedbackText(input.task),
+		kind: input.kind,
+		impact: input.impact,
+		toolName: knownTool(input.toolName),
+		description: scrubFeedbackText(input.description),
+	};
+	const contentHash = createHash("sha256")
+		.update(JSON.stringify(report))
+		.digest("hex");
+	// The repeat check, the count and the insert run under one lock per
+	// user, so parallel copies can't all pass the same check.
+	const release = await acquireLock(ctx, `feedback:${ctx.user.id}`);
+	let stored: boolean;
+	try {
+		stored = await storeFeedback(ctx, report, contentHash, meta);
+	} finally {
+		await release();
+	}
+	if (!stored) return { received: true };
 	// Analytics get the counts only; the text stays in the database.
 	captureEvent({
 		event: "mcp_feedback_submitted",

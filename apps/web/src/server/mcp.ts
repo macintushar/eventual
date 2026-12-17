@@ -140,8 +140,12 @@ export function createMcpServer(ctx: Ctx) {
 					typeof idempotencyKey === "string" ? idempotencyKey : null,
 					input,
 					async () => {
-						await toolLimits[mcp.tool]?.(ctx, input);
-						return executeOperation(operation, ctx, input, "mcp");
+						const release = await toolLimits[mcp.tool]?.(ctx, input);
+						try {
+							return await executeOperation(operation, ctx, input, "mcp");
+						} finally {
+							await release?.();
+						}
 					},
 					"mcp",
 				);

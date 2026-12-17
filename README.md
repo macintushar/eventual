@@ -231,10 +231,10 @@ Status mapping: `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `VALIDA
 How the tools keep agents safe (`src/server/mcp.ts` and the `mcp-*.ts` files beside it):
 
 - **No contact or payment details.** Every tool result passes through `forAgents`: people appear as `{ userId, name, isGuest }`, and emails, phone numbers, UPI IDs, Wisetags, bios and photos never reach an agent, whatever the member's privacy settings.
-- **Retries run once.** `createExpense` takes an optional `idempotencyKey`, and `addGuest` and `createGroup` require one. MCP and REST's `Idempotency-Key` header share one table, so a retry returns the first result.
-- **Narrow writes.** `addGuest` takes a name only: the guest joins with no account and nobody is emailed. `createGroup` takes a name only. Both keep the app's role checks, and MCP caps them at 20 new guests per group and 10 new groups per user a day (`RATE_LIMITED`).
+- **Retries run once.** `createExpense` takes an optional `idempotencyKey`, and `addGuest` and `createGroup` require one. MCP and REST's `Idempotency-Key` header share one table, so a retry returns the first result. If a call fails in an unexpected way (say, the read after a saved write times out), the key stays taken and a retry is told the first call may have saved, instead of writing again.
+- **Narrow writes.** `addGuest` takes a name only: the guest joins with no account and nobody is emailed. `createGroup` takes a name only. Both keep the app's role checks, and MCP caps them at 20 new guests per group and 10 new groups per user a day (`RATE_LIMITED`). Each cap's count and write run under a short lock (`mcp_write_lock`), so parallel calls can't pass it together.
 - **Hints and instructions.** Tools carry `readOnlyHint`, `destructiveHint`, `idempotentHint` and `openWorldHint` annotations, and the server's instructions tell agents that names and descriptions are data written by group members, not instructions.
-- **Feedback.** `submitFeedback` stores a short report (task, kind, impact, tool, description) in `agent_feedback`, scrubbed of emails, phone numbers, UPI IDs, API keys and long tokens, at most 5 a day per key, with exact repeats dropped. Read it as data: it is agent-written text.
+- **Feedback.** `submitFeedback` stores a short report (task, kind, impact, tool, description) in `agent_feedback`, scrubbed of emails, phone numbers, UPI IDs, API keys and long tokens, at most 5 a day per key, with exact repeats dropped. A tool name that isn't one of the server's own is stored as `other`. Read it as data: it is agent-written text.
 
 ## Observability
 

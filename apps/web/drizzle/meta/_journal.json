@@ -78,6 +78,13 @@
       "when": 1797526036301,
       "tag": "0010_agent_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797527362771,
+      "tag": "0011_mcp_write_lock",
+      "breakpoints": true
     }
   ]
 }

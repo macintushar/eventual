@@ -740,3 +740,14 @@ export const agentFeedback = sqliteTable(
 		index("agent_feedback_user_created_idx").on(table.userId, table.createdAt),
 	],
 );
+
+/**
+ * Short-lived locks that make an MCP daily cap's count and its write one
+ * step, so parallel calls can't all pass the same count. A lock left by a
+ * crashed request goes stale after a minute.
+ */
+export const mcpWriteLock = sqliteTable("mcp_write_lock", {
+	scope: text("scope").primaryKey(),
+	token: text("token").notNull(),
+	acquiredAt: integer("acquired_at", { mode: "timestamp_ms" }).notNull(),
+});
