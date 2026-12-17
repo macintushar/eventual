@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { and, count, eq, gte, lt } from "drizzle-orm";
 import { mcpWriteLock, member, organization, user } from "#/db/schema";
 import type { Ctx } from "#/server/context";
+import { reportError } from "#/server/error-reporting";
 import { AppError } from "#/server/errors";
 import { membership } from "#/server/services/shared";
 
@@ -49,10 +50,18 @@ export async function acquireLock(ctx: Ctx, scope: string): Promise<Release> {
 			"CONFLICT",
 			"Another call like this one is still running. Wait a moment and try again with the same idempotencyKey.",
 		);
+	// Letting go never fails the call: the write it guarded has already
+	// happened, and a lock left behind goes stale after a minute.
 	return async () => {
-		await ctx.db
-			.delete(mcpWriteLock)
-			.where(and(eq(mcpWriteLock.scope, scope), eq(mcpWriteLock.token, token)));
+		try {
+			await ctx.db
+				.delete(mcpWriteLock)
+				.where(
+					and(eq(mcpWriteLock.scope, scope), eq(mcpWriteLock.token, token)),
+				);
+		} catch (error) {
+			reportError(error, { surface: "mcp", lockScope: scope.split(":")[0] });
+		}
 	};
 }
 

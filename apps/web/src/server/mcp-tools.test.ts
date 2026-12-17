@@ -5,7 +5,7 @@ import {
 	Client,
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 
@@ -765,6 +765,34 @@ test("groups made in the app count toward the MCP group cap", async () => {
 		});
 		assert.equal(capped.isError, true);
 		assert.match(capped.text, /including any made in the Eventual app/);
+	} finally {
+		await client.close();
+		db.close();
+	}
+});
+
+test("a failed lock cleanup doesn't hide a saved guest", async () => {
+	const { client: db, db: database, as } = await fixture();
+	const ctx = as("A");
+	const client = await connect(ctx);
+	try {
+		// Make every delete from the lock table fail, as a dropped connection would.
+		await database.run(
+			sql`CREATE TRIGGER keep_locks BEFORE DELETE ON mcp_write_lock BEGIN SELECT RAISE(ABORT, 'cleanup failed'); END`,
+		);
+		const added = await call(client, "addGuest", {
+			groupId: "G",
+			name: "Kept anyway",
+			idempotencyKey: "guest-cleanup-fails",
+		});
+		assert.equal(added.isError, false, added.text);
+		const retry = await call(client, "addGuest", {
+			groupId: "G",
+			name: "Kept anyway",
+			idempotencyKey: "guest-cleanup-fails",
+		});
+		assert.equal(retry.isError, false, retry.text);
+		assert.equal(retry.json().userId, added.json().userId);
 	} finally {
 		await client.close();
 		db.close();
